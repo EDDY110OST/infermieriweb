@@ -2,6 +2,7 @@ export const prerender = false;
 
 import { sql } from "../../../lib/db.js";
 import { sessionFromRequest } from "../../../lib/auth.js";
+import { anticipoValido } from "../../../lib/anticipo.js";
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
@@ -14,7 +15,24 @@ export async function GET({ request }) {
   const orari = await sql`
     SELECT weekday, start_min, end_min FROM opening_hours
     WHERE professional_id = ${session.pid} ORDER BY weekday, start_min`;
-  return json({ orari });
+  const [prof] = await sql`
+    SELECT lead_minutes,
+           EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.professional_id = professionals.id) AS ha_push
+    FROM professionals WHERE id = ${session.pid}`;
+  return json({ orari, lead_minutes: Number(prof?.lead_minutes) || 60, ha_push: !!prof?.ha_push });
+}
+
+// PATCH /api/panel/orari {lead_minutes} — anticipo minimo di prenotazione (30/11/26)
+export async function PATCH({ request }) {
+  const session = sessionFromRequest(request);
+  if (!session?.pid) return json({ error: "Non autenticato" }, 401);
+
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "Richiesta non valida" }, 400); }
+  const minuti = Number(body.lead_minutes);
+  if (!anticipoValido(minuti)) return json({ error: "Anticipo non valido: scegli una delle voci dell'elenco" }, 400);
+  await sql`UPDATE professionals SET lead_minutes = ${minuti} WHERE id = ${session.pid}`;
+  return json({ ok: true, lead_minutes: minuti });
 }
 
 // PUT /api/panel/orari — sostituisce l'intera settimana

@@ -6,6 +6,15 @@ import { sessionFromRequest } from "../../../lib/auth.js";
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 
+// GET /api/panel/push — quanti dispositivi ricevono le notifiche (30/11/26: serve all'avviso
+// in cima al pannello per chi non le ha attive da nessuna parte)
+export async function GET({ request }) {
+  const session = sessionFromRequest(request);
+  if (!session?.pid) return json({ error: "Non autenticato" }, 401);
+  const [{ n }] = await sql`SELECT COUNT(*) AS n FROM push_subscriptions WHERE professional_id = ${session.pid}`;
+  return json({ dispositivi: Number(n) });
+}
+
 // POST /api/panel/push {subscription} — registra il dispositivo per le notifiche
 export async function POST({ request }) {
   const session = sessionFromRequest(request);

@@ -7,6 +7,7 @@ import { sendEmail, emailConvalidaPrenotazione } from "../../lib/mailer.js";
 import { consenti, ipDa } from "../../lib/ratelimit.js";
 import { leggiToken } from "../../lib/cambio.js";
 import { avvisoEmail } from "../../lib/email.js";
+import { motivoTroppoTardi, giornoEMinutiRoma } from "../../lib/anticipo.js";
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
@@ -54,12 +55,19 @@ export async function POST({ request }) {
   const [service] = await sql`
     SELECT s.duration_min, s.name AS service_name, s.price_cents, s.catalog_key,
            p.lead_minutes, p.cancel_hours, p.name AS professional_name, p.email AS professional_email,
-           p.slug AS professional_slug, p.status
+           p.slug AS professional_slug, p.status,
+           EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.professional_id = p.id) AS ha_push
     FROM services s JOIN professionals p ON p.id = s.professional_id
     WHERE s.id = ${serviceId} AND s.professional_id = ${professionalId} AND s.active`;
   if (!service || service.status !== "active") return json({ error: "Servizio non disponibile" }, 404);
 
-  if (start.getTime() < Date.now() + service.lead_minutes * 60000) {
+  // stessa regola degli orari mostrati (lib/anticipo.js): anticipo minimo e mattino entro le 20 del giorno prima
+  const roma = giornoEMinutiRoma(start);
+  const tardi = motivoTroppoTardi({ startMs: start.getTime(), dateStr: roma.dateStr, minuti: roma.minuti, nowMs: Date.now(), leadMinutes: service.lead_minutes, haNotifiche: service.ha_push });
+  if (tardi === "mattina") {
+    return json({ error: "Gli orari prima delle 10 si prenotano entro le 20 del giorno prima: scegli un orario successivo" }, 409);
+  }
+  if (tardi) {
     return json({ error: "Orario non più disponibile: scegli uno slot successivo" }, 409);
   }
 

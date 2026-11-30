@@ -274,6 +274,9 @@ export default function BookingWidget({ professionalId, services, servizioInizia
           ))}
         </div>
       )}
+      {!caricamento && !cercoPrimoLibero && (giorno === giorni[0]?.iso || (giorno === giorni[1]?.iso && new Date().getHours() >= 20)) && (
+        <p className="pf-note" style={{ marginTop: 8 }}>Gli orari prima delle 10 si prenotano entro le 20 del giorno prima.</p>
+      )}
       </>}
 
       {slot && (

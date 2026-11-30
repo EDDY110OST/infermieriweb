@@ -5,6 +5,7 @@ import CampoPassword from "./CampoPassword.jsx";
 import ConfermaInline from "./ConfermaInline.jsx";
 import ArticoliPannello from "./ArticoliPannello.jsx";
 import { descriviBlocco, sottotitoloBlocco, giorniBlocco } from "../lib/blocchi-testo.js";
+import { ANTICIPI_MINUTI, ANTICIPO_SENZA_NOTIFICHE, testoOre } from "../data/anticipo.js";
 
 // Ogni chiamata del pannello: se torna 401 la sessione è scaduta -> avvisa tutto il pannello,
 // così invece di schede vuote o pagine bianche l'infermiere viene riportato al login.
@@ -266,6 +267,37 @@ const AZIONE_PER_DOVE = {
   blocchi: ["Vedi i blocchi", "orari", "blocchi"],
   agenda: ["Apri l'agenda", "agenda"],
 };
+// Avviso in cima a ogni scheda (30/11/26, segnalazione di Eduard): chi non ha le notifiche
+// su NESSUN dispositivo riceve solo la mail e non si accorge delle prenotazioni dell'ultimo
+// momento. Il tasto dipende da cosa permette il dispositivo che sta usando adesso.
+function AvvisoNotifiche({ statoPush, attivaNotifiche }) {
+  if (statoPush === "idle" || statoPush === "attive") return null;
+  return (
+    <div role="alert" className="pf-avviso-notifiche" style={{ ...STILE_AVVISO, marginBottom: 18 }}>
+      <strong style={{ fontSize: 19 }}>🔕 Non ricevi le notifiche delle prenotazioni.</strong>
+      <div style={{ marginTop: 4 }}>
+        Ti arriva solo la mail, e chi prenota all'ultimo momento rischia di non trovarti. Finché non le attivi,
+        l'anticipo minimo per prenotarti è di <strong>{testoOre(ANTICIPO_SENZA_NOTIFICHE)}</strong>.
+      </div>
+      {statoPush === "pronte" && (
+        <button type="button" className="pf-btn" style={{ marginTop: 10 }} onClick={attivaNotifiche}>🔔 Attiva le notifiche</button>
+      )}
+      {statoPush === "ios-install" && (
+        <div style={{ marginTop: 8 }}>
+          📲 <strong>Su iPhone</strong>: apri questa pagina in Safari, tocca <strong>Condividi</strong> (□↑) →
+          <strong> «Aggiungi alla schermata Home»</strong>, poi apri l'app «IW Pro» dalla home e attiva le notifiche da lì.
+        </div>
+      )}
+      {statoPush === "negate" && (
+        <div style={{ marginTop: 8 }}>Le notifiche sono bloccate nelle impostazioni del browser per questo sito: riattivale da lì e ricarica la pagina.</div>
+      )}
+      {(statoPush === "unsupported" || statoPush === "errore") && (
+        <div style={{ marginTop: 8 }}>Questo browser non riesce ad attivarle: apri il pannello dal <strong>telefono</strong> e attivale lì.</div>
+      )}
+    </div>
+  );
+}
+
 function AvvisoPrenotabilita({ tab, vai }) {
   const [dati, setDati] = useState(null);
   const carica = useCallback(() => {
@@ -378,7 +410,7 @@ function CalendarioMensile({ bookings, dispo, onGiorno, giornoSel, meseData, set
   );
 }
 
-function TabAgenda({ statoPush, attivaNotifiche }) {
+function TabAgenda({ statoPush, attivaNotifiche, avvisoInCima = false }) {
   const [agenda, setAgenda] = useState(null);
   const [errore, setErrore] = useState("");
   const [mostraBlocco, setMostraBlocco] = useState(false);
@@ -541,14 +573,14 @@ function TabAgenda({ statoPush, attivaNotifiche }) {
         <button className="pf-btn secondario" onClick={() => { setMostraBlocco(!mostraBlocco); setMostraManuale(false); }}>🔒 Blocca orario</button>
       </div>
 
-      {statoPush === "ios-install" && (
+      {statoPush === "ios-install" && !avvisoInCima && (
         <div className="pf-panel" style={{ marginBottom: 16, fontSize: 17 }}>
           📲 <strong>Per ricevere le notifiche su iPhone</strong>: apri questa pagina in Safari, tocca
           <strong> Condividi</strong> (□↑) → <strong>"Aggiungi alla schermata Home"</strong>, poi apri
           l'app "IW Pro" dalla home e attiva le notifiche da lì.
         </div>
       )}
-      {statoPush === "negate" && (
+      {statoPush === "negate" && !avvisoInCima && (
         <div className="pf-panel" style={{ marginBottom: 16, fontSize: 17 }}>
           🔕 Le notifiche sono bloccate nelle impostazioni del browser per questo sito: riattivale da lì.
         </div>
@@ -985,6 +1017,10 @@ function TabOrari({ ancora }) {
   const [giorni, setGiorni] = useState(null);
   const [messaggio, setMessaggio] = useState(null);
   const [salvo, setSalvo] = useState(false);
+  // Anticipo minimo di prenotazione (30/11/26): lo sceglie l'infermiere
+  const [anticipo, setAnticipo] = useState(60);
+  const [haPush, setHaPush] = useState(false);
+  const [esitoAnticipo, setEsitoAnticipo] = useState(null);
 
   // Ogni giorno ha una LISTA di fasce: mattina/pomeriggio/sera/notte le decide
   // il professionista, e le pause (pranzo, cena) sono i buchi tra una fascia e l'altra.
@@ -996,8 +1032,22 @@ function TabOrari({ ancora }) {
       }
       base.forEach((g) => g.fasce.sort((a, b) => a.dalle.localeCompare(b.dalle)));
       setGiorni(base);
+      if (d.lead_minutes) setAnticipo(Number(d.lead_minutes));
+      setHaPush(!!d.ha_push);
     });
   }, []);
+
+  const salvaAnticipo = async (minuti) => {
+    const prima = anticipo;
+    setAnticipo(minuti);
+    setEsitoAnticipo(null);
+    const r = await panelFetch("/api/panel/orari", {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lead_minutes: minuti }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) { setEsitoAnticipo({ tipo: "ok", testo: `✅ Salvato: ti si può prenotare con almeno ${testoOre(minuti)} di anticipo.` }); agendaCambiata(); }
+    else { setAnticipo(prima); setEsitoAnticipo({ tipo: "err", testo: d.error || "Non sono riuscito a salvare: riprova." }); }
+  };
 
   const salva = async () => {
     setSalvo(true);
@@ -1065,6 +1115,26 @@ function TabOrari({ ancora }) {
         tra una fascia e l'altra. Le fasce tra le <strong>22:00 e le 07:00</strong> 🌙 sono notturne: lì
         valgono i prezzi maggiorati che hai impostato nella scheda Servizi.
       </p>
+      <div className="pf-panel" style={{ marginBottom: 16 }}>
+        <label htmlFor="pf-anticipo" style={{ display: "block", fontWeight: 700, color: "var(--iw-navy)", marginBottom: 6 }}>
+          ⏱️ Quanto anticipo ti serve?
+        </label>
+        <select id="pf-anticipo" value={anticipo} onChange={(e) => salvaAnticipo(Number(e.target.value))} style={{ fontSize: 17, minHeight: 44, maxWidth: "100%" }}>
+          {ANTICIPI_MINUTI.map((m) => <option key={m} value={m}>Almeno {testoOre(m)} prima</option>)}
+        </select>
+        <p className="pf-note" style={{ margin: "8px 0 0" }}>
+          Un paziente non può prenotare un orario che inizia fra meno di questo tempo.
+          Gli orari <strong>prima delle 10</strong> si prenotano solo <strong>entro le 20 del giorno prima</strong>.
+        </p>
+        {!haPush && anticipo < ANTICIPO_SENZA_NOTIFICHE && (
+          <p className="pf-note" style={{ margin: "8px 0 0" }}>
+            🔕 Non hai le notifiche attive: finché non le attivi, l'anticipo è comunque di <strong>{testoOre(ANTICIPO_SENZA_NOTIFICHE)}</strong>,
+            perché ti arriva solo la mail.
+          </p>
+        )}
+        {esitoAnticipo && <div className={esitoAnticipo.tipo === "ok" ? "pf-successo" : "pf-errore"} style={{ marginTop: 10 }}>{esitoAnticipo.testo}</div>}
+      </div>
+
       {messaggio && <div ref={msgRef} className={messaggio.tipo === "ok" ? "pf-successo" : "pf-errore"} style={{ marginBottom: 12, scrollMarginTop: 96 }}>{messaggio.testo}</div>}
 
       {giorni.map((g) => (
@@ -1732,6 +1802,8 @@ export default function PanelApp() {
     return () => window.removeEventListener("hashchange", suHash);
   }, []);
   const [statoPush, setStatoPush] = useState("idle");
+  // Dispositivi con le notifiche attive, su qualunque telefono o computer (null = non so ancora)
+  const [dispositiviPush, setDispositiviPush] = useState(null);
   // Tipo di attività (domicilio / consulenza / entrambi): null = non ancora caricato,
   // "" = il professionista non ha ancora scelto → glielo chiediamo al primo accesso.
   const [tipo, setTipo] = useState(null);
@@ -1741,6 +1813,7 @@ export default function PanelApp() {
   // Notifiche push (modello Prenotazioni Sbarba): stato del dispositivo
   useEffect(() => {
     if (!utente) return;
+    panelFetch("/api/panel/push").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) setDispositiviPush(d.dispositivi); }).catch(() => {});
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !VAPID_PUBLIC) {
       setStatoPush(isIphoneNonInstallata() ? "ios-install" : "unsupported");
       return;
@@ -1775,6 +1848,7 @@ export default function PanelApp() {
         body: JSON.stringify({ subscription: sub.toJSON() }),
       });
       setStatoPush(r.ok ? "attive" : "errore");
+      if (r.ok) { setDispositiviPush((n) => Math.max(1, (n || 0) + 1)); agendaCambiata(); }
     } catch {
       setStatoPush("errore");
     }
@@ -1935,9 +2009,10 @@ export default function PanelApp() {
       {condizioni ? <AccettaCondizioni piva={condizioni.piva} onFatto={() => setCondizioni(false)} /> : <>
       {tipo === "" && <SceltaTipo onScelto={(t) => { setTipo(t); if (t !== "domicilio") setTab("servizi"); }} />}
 
+      {dispositiviPush === 0 && <AvvisoNotifiche statoPush={statoPush} attivaNotifiche={attivaNotifiche} />}
       <AvvisoPrenotabilita tab={tab} vai={vai} />
 
-      {tab === "agenda" && <TabAgenda statoPush={statoPush} attivaNotifiche={attivaNotifiche} />}
+      {tab === "agenda" && <TabAgenda statoPush={statoPush} attivaNotifiche={attivaNotifiche} avvisoInCima={dispositiviPush === 0} />}
       {tab === "servizi" && <TabServizi tipo={tipo || ""} onCambiaTipo={() => setTab("profilo")} />}
       {tab === "orari" && <TabOrari ancora={ancora} />}
       {tab === "zone" && <TabZone />}

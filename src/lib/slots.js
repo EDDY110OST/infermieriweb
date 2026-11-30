@@ -1,6 +1,7 @@
 import { sql } from "./db.js";
 import { eNotte } from "../data/listino.js";
 import { prenotabilitaDi } from "./prenotabilita.js";
+import { motivoTroppoTardi } from "./anticipo.js";
 
 // Tutta l'agenda ragiona nel fuso di Roma, il database salva in UTC.
 
@@ -43,7 +44,9 @@ export async function availableSlots(professionalId, serviceId, dateStr) {
   if (!service) return [];
 
   const [prof] = await sql`
-    SELECT lead_minutes FROM professionals
+    SELECT lead_minutes,
+           EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.professional_id = professionals.id) AS ha_push
+    FROM professionals
     WHERE id = ${professionalId} AND status = 'active'`;
   if (!prof) return [];
 
@@ -79,14 +82,15 @@ export async function availableSlots(professionalId, serviceId, dateStr) {
       AND start_dt < ${dayEnd.toISOString()} AND end_dt > ${dayStart.toISOString()}`;
 
   const busyRanges = busy.map((b) => [new Date(b.start_dt).getTime(), new Date(b.end_dt).getTime()]);
-  const notBefore = Date.now() + prof.lead_minutes * 60000;
+  const nowMs = Date.now();
   const slots = [];
 
   for (const window of hours) {
     for (let t = window.start_min; t + service.duration_min <= window.end_min; t += STEP_MIN) {
       const start = romeDateTime(dateStr, t);
       const end = new Date(start.getTime() + service.duration_min * 60000);
-      if (start.getTime() < notBefore) continue;
+      // anticipo minimo (3 ore se non ha le notifiche) e mattino entro le 20 della sera prima
+      if (motivoTroppoTardi({ startMs: start.getTime(), dateStr, minuti: t, nowMs, leadMinutes: prof.lead_minutes, haNotifiche: prof.ha_push })) continue;
       const overlaps = busyRanges.some(([bs, be]) => start.getTime() < be && end.getTime() > bs);
       if (overlaps) continue;
       const notte = eNotte(t);

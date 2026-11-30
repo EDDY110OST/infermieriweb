@@ -2,9 +2,10 @@
 //   NODE_OPTIONS="--import ./scripts/prova-locale/hook.mjs" DATABASE_URL=local node scripts/test-prenotabilita.mjs
 // (il hook serve solo perché lib/db.js apre la connessione all'avvio; nessuna query parte)
 import { calcolaPrenotabilita } from "../src/lib/prenotabilita.js";
+import { motivoTroppoTardi, giornoPrima, giornoEMinutiRoma, anticipoEffettivo } from "../src/lib/anticipo.js";
 import { descriviBlocco, durataBlocco, giorniBlocco, sottotitoloBlocco } from "../src/lib/blocchi-testo.js";
 const now = new Date("2026-10-08T10:00:00+02:00");
-const prof = { id: 1, status: "active", lead_minutes: 60 };
+const prof = { id: 1, status: "active", lead_minutes: 60, ha_push: true };
 const serv = [{ id: 1, duration_min: 30, price_notte_cents: 0 }];
 const orariTutti = [0,1,2,3,4,5,6].map((w) => ({ weekday: w, start_min: 9*60, end_min: 13*60 }));
 const iso = (s) => new Date(s).toISOString();
@@ -45,5 +46,33 @@ t("durata ore", durataBlocco(iso("2026-10-10T14:00:00+02:00"), iso("2026-10-10T1
 t("sottotitolo: giorni interi → solo il motivo", sottotitoloBlocco(blocco.start_dt, blocco.end_dt, "ferie") === "ferie", sottotitoloBlocco(blocco.start_dt, blocco.end_dt, "ferie"));
 t("sottotitolo: ore → durata e motivo", sottotitoloBlocco(iso("2026-10-10T14:00:00+02:00"), iso("2026-10-10T16:00:00+02:00"), "pausa") === "2 ore · pausa");
 t("durata anno 2027", giorniBlocco(iso("2027-01-01T00:00:00+01:00"), iso("2027-12-31T23:59:00+01:00")) === 365);
+// ---- anticipo minimo e regola del mattino (30/11/26) ----
+t("anticipo: con notifiche vale la scelta", anticipoEffettivo(60, true) === 60);
+t("anticipo: senza notifiche almeno 3 ore", anticipoEffettivo(60, false) === 180);
+t("anticipo: senza notifiche la scelta più lunga resta", anticipoEffettivo(720, false) === 720);
+r = calcolaPrenotabilita({ prof: { ...prof, ha_push: false }, servizi: serv, orari: orariTutti, now });
+t("senza notifiche alle 10: oggi niente, domani alle 9", r.prenotabile && r.prima.testo === "domani alle 9:00", JSON.stringify(r.prima));
+r = calcolaPrenotabilita({ prof: { ...prof, lead_minutes: 120 }, servizi: serv, orari: orariTutti, now });
+t("anticipo 2 ore con notifiche: oggi alle 12", r.prenotabile && r.prima.testo === "oggi alle 12:00", JSON.stringify(r.prima));
+const sera = new Date("2026-10-08T21:00:00+02:00");
+r = calcolaPrenotabilita({ prof, servizi: serv, orari: orariTutti, now: sera });
+t("alle 21: domani prima delle 10 chiuso, alle 10 sì", r.prenotabile && r.prima.testo === "domani alle 10:00", JSON.stringify(r.prima));
+const sera19 = new Date("2026-10-08T19:59:00+02:00");
+r = calcolaPrenotabilita({ prof, servizi: serv, orari: orariTutti, now: sera19 });
+t("alle 19:59: domani alle 9 si prenota ancora", r.prenotabile && r.prima.testo === "domani alle 9:00", JSON.stringify(r.prima));
+const mattino7 = new Date("2026-10-08T07:00:00+02:00");
+r = calcolaPrenotabilita({ prof, servizi: serv, orari: [0,1,2,3,4,5,6].map((w) => ({ weekday: w, start_min: 8*60, end_min: 13*60 })), now: mattino7 });
+t("caso di Eduard: alle 7 per le 8 → no, primo orario oggi alle 10", r.prenotabile && r.prima.testo === "oggi alle 10:00", JSON.stringify(r.prima));
+r = calcolaPrenotabilita({ prof, servizi: [{ id: 1, duration_min: 30, price_notte_cents: 5000 }], orari: [0,1,2,3,4,5,6].map((w) => ({ weekday: w, start_min: 5*60, end_min: 7*60 })), now: sera });
+t("notte col prezzo: le 5 di domani restano prenotabili alle 21", r.prenotabile && r.prima.testo === "domani alle 5:00", JSON.stringify(r.prima));
+const soloMattina = [0,1,2,3,4,5,6].map((w) => ({ weekday: w, start_min: 8*60, end_min: 10*60 }));
+r = calcolaPrenotabilita({ prof: { ...prof, lead_minutes: 1440 }, servizi: serv, orari: soloMattina, now: sera, giorni: 2 });
+t("tutto coperto dall'anticipo → motivo anticipo nella scheda Orari", !r.prenotabile && r.motivi[0].tipo === "anticipo" && r.motivi[0].dove === "orari", JSON.stringify(r.motivi));
+t("giorno prima a cavallo del mese", giornoPrima("2026-12-01") === "2026-11-30" && giornoPrima("2027-01-01") === "2026-12-31" && giornoPrima("2028-03-01") === "2028-02-29");
+const g = giornoEMinutiRoma(new Date("2026-10-25T08:30:00+01:00")); // giorno del cambio d'ora
+t("ora di Roma nel giorno del cambio d'ora", g.dateStr === "2026-10-25" && g.minuti === 8*60+30, JSON.stringify(g));
+const inizio = new Date("2026-03-29T09:00:00+02:00"); // ora legale appena entrata
+t("mattina: sera prima alle 20:30 (cambio d'ora) → no", motivoTroppoTardi({ startMs: inizio.getTime(), dateStr: "2026-03-29", minuti: 540, nowMs: new Date("2026-03-28T20:30:00+01:00").getTime(), leadMinutes: 60, haNotifiche: true }) === "mattina");
+t("mattina: sera prima alle 19:30 → sì", motivoTroppoTardi({ startMs: inizio.getTime(), dateStr: "2026-03-29", minuti: 540, nowMs: new Date("2026-03-28T19:30:00+01:00").getTime(), leadMinutes: 60, haNotifiche: true }) === null);
 console.log(`prove: ${ok} ok, ${ko} ko`);
 process.exit(ko ? 1 : 0);

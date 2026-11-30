@@ -9,6 +9,7 @@ import { sql } from "./db.js";
 import { romeDateTime, romeWeekday } from "./slots.js";
 import { eNotte } from "../data/listino.js";
 import { descriviBlocco, dataEstesa } from "./blocchi-testo.js";
+import { motivoTroppoTardi, anticipoEffettivo, testoOre } from "./anticipo.js";
 
 export const GIORNI_FINESTRA = 30;
 const STEP_MIN = 30;
@@ -19,7 +20,9 @@ export async function caricaAgende({ pid = null, giorni = GIORNI_FINESTRA, now =
   const fine = new Date(now.getTime() + giorni * 86400000);
   const daGiorno = dataRoma(now), aGiorno = dataRoma(fine);
   const [professionisti, servizi, orari, eccezioni, blocchi, prenotazioni] = await Promise.all([
-    sql`SELECT id, status, lead_minutes FROM professionals
+    sql`SELECT id, status, lead_minutes,
+               EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.professional_id = professionals.id) AS ha_push
+        FROM professionals
         WHERE status <> 'deleted' AND (${pid}::int IS NULL OR id = ${pid}::int)`,
     sql`SELECT professional_id, id, duration_min, price_notte_cents FROM services
         WHERE active AND (${pid}::int IS NULL OR professional_id = ${pid}::int)`,
@@ -76,11 +79,10 @@ export function calcolaPrenotabilita({ prof, servizi = [], orari = [], eccezioni
   const ecc = Object.fromEntries(eccezioni.map((o) => [String(o.day).slice(0, 10), (o.fasce || []).map((f) => f.map(Number))]));
   const busyBlocchi = blocchi.map((b) => [new Date(b.start_dt).getTime(), new Date(b.end_dt).getTime()]);
   const busyPren = prenotazioni.map((b) => [new Date(b.start_dt).getTime(), new Date(b.end_dt).getTime()]);
-  const notBefore = now.getTime() + (Number(prof.lead_minutes) || 0) * 60000;
   const durata = Number(servizio.duration_min) || 30;
 
   const c = { giorniConFasce: 0, giorniChiusiAMano: 0, giorniSenzaOrarioFisso: 0, giorniFasceCorte: 0,
-    persiBlocco: 0, persiPrenotazione: 0, persiNotte: 0, persiAnticipo: 0, chiusi: [] };
+    persiBlocco: 0, persiPrenotazione: 0, persiNotte: 0, persiAnticipo: 0, persiMattina: 0, chiusi: [] };
   let prima = null;
 
   for (let g = 0; g < giorni && !prima; g++) {
@@ -102,7 +104,9 @@ export function calcolaPrenotabilita({ prof, servizi = [], orari = [], eccezioni
         candidati++;
         const start = romeDateTime(dateStr, t);
         const s = start.getTime(), e = s + durata * 60000;
-        if (s < notBefore) { c.persiAnticipo++; continue; }
+        const tardi = motivoTroppoTardi({ startMs: s, dateStr, minuti: t, nowMs: now.getTime(), leadMinutes: prof.lead_minutes, haNotifiche: prof.ha_push });
+        if (tardi === "anticipo") { c.persiAnticipo++; continue; }
+        if (tardi === "mattina") { c.persiMattina++; continue; }
         if (eNotte(t) && !servizio.price_notte_cents) { c.persiNotte++; continue; }
         if (busyBlocchi.some(([bs, be]) => s < be && e > bs)) { c.persiBlocco++; continue; }
         if (busyPren.some(([bs, be]) => s < be && e > bs)) { c.persiPrenotazione++; continue; }
@@ -141,8 +145,8 @@ export function calcolaPrenotabilita({ prof, servizi = [], orari = [], eccezioni
   if (c.persiPrenotazione > 0 && !motivi.length) {
     motivi.push({ tipo: "tutto_prenotato", dove: "agenda", testo: `Tutti gli orari dei prossimi ${giorni} giorni sono già prenotati` });
   }
-  if (c.persiAnticipo > 0 && !motivi.length) {
-    motivi.push({ tipo: "anticipo", dove: "profilo", testo: `L'anticipo minimo di prenotazione (${prof.lead_minutes} minuti) copre tutti i ${giorni} giorni` });
+  if ((c.persiAnticipo > 0 || c.persiMattina > 0) && !motivi.length) {
+    motivi.push({ tipo: "anticipo", dove: "orari", testo: `L'anticipo minimo di prenotazione (${testoOre(anticipoEffettivo(prof.lead_minutes, prof.ha_push))}) e la regola del mattino coprono tutti gli orari dei prossimi ${giorni} giorni` });
   }
   if (!motivi.length) motivi.push({ tipo: "altro", dove: "orari", testo: `Nessun orario libero nei prossimi ${giorni} giorni` });
   return esito(false, null, c);
