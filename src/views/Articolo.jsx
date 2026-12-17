@@ -1,6 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { SERVIZIO_PER_ARTICOLO, NOMI_COLLOQUIALI } from "../data/servizi-extra.js";
+import { testoLetture } from "../lib/letture.js";
 
 const formatData = (iso) => {
   const d = new Date(iso);
@@ -69,12 +70,13 @@ function analizzaSezione(section) {
 }
 
 // Firma di un articolo scritto da un infermiere della rete (8/10/26)
-function FirmaAutore({ autore, data, rivisto, lettura }) {
+function FirmaAutore({ autore, data, rivisto, lettura, letture }) {
   const nome = autore.attivo ? <a href={`/p/${autore.slug}`}>{autore.nome}</a> : <span>{autore.nome}</span>;
   const date = [
     data && `Pubblicato il ${formatData(data)}`,
     rivisto && `Rivisto il ${formatData(rivisto)}`,
     lettura,
+    letture,
   ].filter(Boolean).join(" · ");
   return (
     <div className="article-firma">
@@ -157,10 +159,10 @@ export default function Articolo({ article, related = [], anteprima = false }) {
           <span className="article-category">{safeCategory}</span>
           <h1>{article.title}</h1>
           {article.autore ? (
-            <FirmaAutore autore={article.autore} data={article.date} rivisto={article.rivisto} lettura={safeReadingTime} />
+            <FirmaAutore autore={article.autore} data={article.date} rivisto={article.rivisto} lettura={safeReadingTime} letture={testoLetture(article.letture)} />
           ) : (
             <div className="article-meta">
-              <span>{[safeDate, safeReadingTime].filter(Boolean).join(" · ")}</span>
+              <span>{[safeDate, safeReadingTime, testoLetture(article.letture)].filter(Boolean).join(" · ")}</span>
             </div>
           )}
         </div>

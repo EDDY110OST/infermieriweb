@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { getArticleImage } from "../utils/articleImageFallback";
+import { testoLetture } from "../lib/letture.js";
 
 const categories = [
   "Tutti",
@@ -133,7 +134,7 @@ export default function Articoli({ articles = [] }) {
                   <h3>{article.title}</h3>
                   <p>{article.excerpt}</p>
                   <div className="article-card-meta">
-                    <span>{[formatData(article.date), article.readingTime].filter(Boolean).join(" · ")}</span>
+                    <span>{[formatData(article.date), article.readingTime, testoLetture(article.letture)].filter(Boolean).join(" · ")}</span>
                   </div>
                   <span className="article-card-link">Leggi articolo</span>
                 </div>

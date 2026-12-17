@@ -7,12 +7,16 @@ import { pageSeo } from "../../data/seo.js";
 import { organizationSchema } from "../../data/schema.js";
 import { sql } from "../../lib/db.js";
 import { mapArticolo } from "../../lib/blog.js";
+import { lettureArticoli } from "../../lib/letture-db.js";
 
 const righe = await sql`
-  SELECT slug, title, category, excerpt, image, reading_time, published_at, sections, featured
+  SELECT id, slug, title, category, excerpt, image, reading_time, published_at, sections, featured
   FROM articles WHERE status = 'published'
   ORDER BY featured DESC, published_at DESC, id DESC`;
-const articoli = righe.map(mapArticolo);
+// Letture (17/12/26): query a parte, così se non risponde l'elenco si apre lo stesso.
+// Nelle schede si vedono solo da LETTURE_SOGLIA in su (lib/letture.js).
+const letture = await lettureArticoli();
+const articoli = righe.map((r) => ({ ...mapArticolo(r), letture: letture.get(Number(r.id)) || 0 }));
 ---
 
 <Platform

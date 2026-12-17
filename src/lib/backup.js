@@ -11,6 +11,8 @@ const TABELLE = [
   "day_overrides", "waitlist", "info_requests", "newsletter_subscribers",
   // aggiunte 12/11/26: i registri privacy tenuti nel pannello (trattamenti, violazioni, storico)
   "privacy_voci", "privacy_storico",
+  // aggiunta 17/12/26: letture degli articoli (solo numeri per giorno)
+  "article_views",
 ];
 
 // Casella aziendale del dominio (Aruba), non una casella personale:

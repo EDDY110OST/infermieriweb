@@ -18,7 +18,7 @@ export const TITOLO_MAX = 110;
 export const DESCRIZIONE_MIN = 70;
 export const DESCRIZIONE_MAX = 160;    // oltre, Google la taglia
 export const TESTO_MIN = 1200;         // caratteri di testo (circa 200 parole)
-export const FONTI_MAX = 10;
+export const FONTI_MAX = 200;           // 17/12/26: era 10, alzato su richiesta di Eduard (Bruno: A1)
 export const NOTA_MIN = 10;            // nota degli admin quando rimandano o rifiutano
 
 // Stessi argomenti del filtro della pagina /articoli

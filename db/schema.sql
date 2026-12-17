@@ -231,6 +231,15 @@ CREATE TABLE IF NOT EXISTS profile_views (
   CONSTRAINT profile_views_pkey PRIMARY KEY (professional_id, day)
 );
 
+-- Letture degli articoli (17/12/26): si crea da sola al primo uso (lib/letture-db.js). Aperture per
+-- articolo e per giorno, senza bot, admin e autore (lib/letture.js). Solo numeri.
+CREATE TABLE IF NOT EXISTS article_views (
+  article_id integer NOT NULL,
+  day date NOT NULL DEFAULT CURRENT_DATE,
+  views integer NOT NULL DEFAULT 0,
+  CONSTRAINT article_views_pkey PRIMARY KEY (article_id, day)
+);
+
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id SERIAL,
   professional_id integer NOT NULL,
@@ -508,6 +517,7 @@ ALTER TABLE day_overrides ADD CONSTRAINT day_overrides_professional_id_fkey FORE
 ALTER TABLE opening_hours ADD CONSTRAINT opening_hours_professional_id_fkey FOREIGN KEY (professional_id) REFERENCES professionals(id) ON DELETE CASCADE;
 ALTER TABLE professional_users ADD CONSTRAINT professional_users_professional_id_fkey FOREIGN KEY (professional_id) REFERENCES professionals(id) ON DELETE CASCADE;
 ALTER TABLE profile_views ADD CONSTRAINT profile_views_professional_id_fkey FOREIGN KEY (professional_id) REFERENCES professionals(id) ON DELETE CASCADE;
+ALTER TABLE article_views ADD CONSTRAINT article_views_article_id_fkey FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE;
 ALTER TABLE push_subscriptions ADD CONSTRAINT push_subscriptions_professional_id_fkey FOREIGN KEY (professional_id) REFERENCES professionals(id) ON DELETE CASCADE;
 ALTER TABLE reviews ADD CONSTRAINT reviews_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES bookings(id);
 ALTER TABLE reviews ADD CONSTRAINT reviews_professional_id_fkey FOREIGN KEY (professional_id) REFERENCES professionals(id) ON DELETE CASCADE;

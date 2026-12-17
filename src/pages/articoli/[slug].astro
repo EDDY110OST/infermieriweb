@@ -9,13 +9,16 @@ import { organizationSchema, articleSchema, breadcrumbSchema, SITE_URL } from ".
 import { sql } from "../../lib/db.js";
 import { mapArticolo } from "../../lib/blog.js";
 import { slugSostituto } from "../../lib/articoli-sostituiti.js";
+import { sessionFromRequest } from "../../lib/auth.js";
+import { daContare } from "../../lib/letture.js";
+import { registraELeggi } from "../../lib/letture-db.js";
 
 const { slug } = Astro.params;
 
 // Con l'autore, se l'ha scritto un infermiere (8/10/26). Mai un articolo firmato da un
 // profilo eliminato (alla cancellazione tornano in bozza: questo è solo un secondo controllo).
 const [riga] = await sql`
-  SELECT a.slug, a.title, a.category, a.excerpt, a.image, a.reading_time, a.published_at, a.sections,
+  SELECT a.id, a.slug, a.title, a.category, a.excerpt, a.image, a.reading_time, a.published_at, a.sections,
          a.sources, a.reviewed_at, a.author_professional_id,
          p.name AS autore_nome, p.slug AS autore_slug, p.photo_url AS autore_foto,
          p.albo_name AS autore_albo, p.albo_number AS autore_numero, p.status AS autore_stato
@@ -32,7 +35,13 @@ if (!riga) {
   if (nuovo) return Astro.redirect(`/articoli/${nuovo}`, 301);
   return new Response(null, { status: 404 });
 }
-const article = mapArticolo(riga);
+
+// Letture (17/12/26): si conta l'apertura e si legge il totale; se il database non
+// risponde la pagina si apre senza il numero. Si vede solo da LETTURE_SOGLIA in su.
+const letture = await registraELeggi(riga.id, daContare({
+  request: Astro.request, session: sessionFromRequest(Astro.request), autoreId: riga.author_professional_id,
+}));
+const article = { ...mapArticolo(riga), letture };
 
 const correlateRighe = await sql`
   SELECT slug, title, category, excerpt, image, reading_time, published_at, sections
