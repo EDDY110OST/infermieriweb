@@ -4,6 +4,7 @@ import { indiceSuggerimenti } from "../lib/suggerimenti.js";
 import { euro, notteDaMostrare, prestazioniCercate, prezzoPrestazione } from "../lib/prezzi.js";
 import { ordinaEquo, SPIEGAZIONE_ORDINE } from "../lib/ordine-equo.js";
 import CampoRicerca from "./CampoRicerca.jsx";
+import { leggiRicordo, salvaRicordo } from "../lib/ricordo.js";
 
 const capitalizza = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -89,9 +90,13 @@ function ListaAttesa({ zona }) {
 }
 
 export default function SearchApp() {
-  const [q, setQ] = useState(() =>
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("q") || "" : ""
-  );
+  // Senza ?q= nell'indirizzo si riparte dal comune già cercato in questa visita
+  // (lib/ricordo.js): chi torna su «Trova un infermiere» non deve riscriverlo.
+  const [q, setQ] = useState(() => {
+    if (typeof window === "undefined") return "";
+    const daUrl = new URLSearchParams(window.location.search).get("q");
+    return daUrl ?? leggiRicordo().comune ?? "";
+  });
   const [tutti, setTutti] = useState([]);
   const [opzioni, setOpzioni] = useState({});
   // il giorno di oggi secondo il server (ora di Roma): stesso ordine per tutti i visitatori
@@ -132,6 +137,22 @@ export default function SearchApp() {
   // dà almeno un risultato insieme al resto di quello che si è scritto.
   const indice = useMemo(() => (tutti.length ? indiceSuggerimenti(tutti) : null), [tutti]);
   const verifica = useCallback((testo) => filtraProfessionisti(tutti, testo, opzioni).length > 0, [tutti, opzioni]);
+
+  // Il sito ricorda comune e prestazione cercati (lib/ricordo.js), solo nel browser:
+  // il comune se la ricerca ne indica UNO solo fra quelli della rete, la prestazione se
+  // ne indica una sola (altrimenti la si dimentica: meglio nessuna che quella sbagliata).
+  useEffect(() => {
+    if (!tutti.length || !q.trim()) return;
+    const voci = {};
+    if (localita.length === 1) {
+      const nomi = new Set();
+      for (const p of tutti) for (const c of p.coverage || []) if (comuneFraCercati(c, localita)) nomi.add(c);
+      if (nomi.size === 1) voci.comune = [...nomi][0];
+    }
+    const prest = prestazioniCercate(tutti, q, opzioni);
+    voci.prestazione = prest.length === 1 && !prest[0].chiave.startsWith("nome:") ? prest[0].chiave : null;
+    salvaRicordo(voci);
+  }, [q, tutti, opzioni, localita]);
 
   // la ricerca resta nell'indirizzo: tornando indietro da una scheda la si ritrova
   useEffect(() => {
@@ -274,6 +295,7 @@ export default function SearchApp() {
                 <div className="prof">{capitalizza(p.profession)}</div>
                 <Stelle pro={p} />
                 <div className="zona">📍 {p.city}{p.coverage?.length > 1 ? ` e altre ${p.coverage.length - 1} zone` : ""} ({p.province})</div>
+                {p.prossima && <div className="disponibilita"><span className="pf-dot"></span> Prossima disponibilità: <strong>{p.prossima.testo}</strong></div>}
                 {cercate.map((c) => {
                   const s = prezzoPrestazione(p, c.chiave);
                   return s && (

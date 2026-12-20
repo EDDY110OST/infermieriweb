@@ -278,7 +278,7 @@ try {
       <div class="pf-panel" id="prenota" style="position: sticky; top: 90px;">
         <h2>{soloConsulente ? "Prenota una consulenza" : "Prenota online"}</h2>
         {services.length > 0 ? (
-          <BookingWidget client:visible professionalId={pro.id} services={services.map((s) => ({ ...s }))} servizioIniziale={servizioIniziale} zone={zone} cambio={cambioToken} />
+          <BookingWidget client:visible professionalId={pro.id} services={services.map((s) => ({ ...s }))} servizioIniziale={servizioIniziale} zone={zone} cambio={cambioToken} nomeProfessionista={pro.name} />
         ) : (
           <p class="pf-note">
             Questo professionista sta completando il suo profilo: le prenotazioni online

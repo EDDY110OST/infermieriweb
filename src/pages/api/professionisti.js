@@ -97,7 +97,10 @@ export async function GET({ url }) {
   // rifà lo stesso ordine sui risultati che restano dopo il filtro (turno fra loro).
   // Chi esce lo decide solo lib/ricerca.js.
   const equo = await equoPronto;
-  for (const r of righe) r.primo_giorno = equo.primo.get(Number(r.id)) ?? null;
+  for (const r of righe) {
+    r.primo_giorno = equo.primo.get(Number(r.id)) ?? null;
+    r.prossima = equo.prossima?.get(Number(r.id)) ?? null;
+  }
   const rows = equo.ordina(righe);
 
   segnapostiPerZona(rows);

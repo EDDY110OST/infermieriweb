@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { stessoComune } from "../lib/ricerca.js";
 import { euro, notteDaMostrare } from "../lib/prezzi.js";
+import { leggiRicordo, salvaRicordo } from "../lib/ricordo.js";
 
 const GIORNI = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
 const MESI = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
@@ -24,7 +25,82 @@ function prossimiGiorni(n = 14) {
 // telefono: niente indirizzo, niente "per un familiare", testi da collega a collega.
 const eConsulenza = (s) => String(s?.catalog_key || "").startsWith("consulenza-");
 
-export default function BookingWidget({ professionalId, services, servizioIniziale, zone = [], cambio = "" }) {
+// «Questo infermiere non ha posti liberi: ecco chi altro c'è» (proposta di Eduard, 20/12/26).
+// Compare solo quando nei 14 giorni del calendario non c'è NESSUN orario per la prestazione
+// scelta. Propone solo chi copre esattamente il comune del paziente e fa la stessa
+// prestazione, con un orario libero vero (api/alternative.js → lib/cambio.js).
+function AltriInfermieri({ professionalId, servizio, consulenza, zone, comuneIniziale, nome }) {
+  const [comune, setComune] = useState(comuneIniziale);
+  // la risposta porta con sé la richiesta a cui risponde: se non è quella attuale, si sta caricando
+  const richiesta = consulenza || comune ? `${professionalId}|${servizio}|${consulenza ? "" : comune}` : "";
+  const [risposta, setRisposta] = useState({ richiesta: "", lista: null, errore: "" });
+  const pronta = richiesta && risposta.richiesta === richiesta;
+  const stato = { caricamento: Boolean(richiesta) && !pronta, lista: pronta ? risposta.lista : null, errore: pronta ? risposta.errore : "" };
+
+  useEffect(() => {
+    if (!richiesta) return;
+    let attivo = true;
+    const qs = new URLSearchParams({ professional_id: String(professionalId), service_id: String(servizio) });
+    if (!consulenza) qs.set("comune", comune);
+    fetch(`/api/alternative?${qs}`)
+      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+      .then(({ ok, d }) => attivo && setRisposta({ richiesta, lista: ok ? d.alternative || [] : [], errore: ok ? "" : d.error || "Errore" }))
+      .catch(() => attivo && setRisposta({ richiesta, lista: [], errore: "Non riesco a cercare adesso: riprova fra poco." }));
+    return () => { attivo = false; };
+  }, [richiesta, professionalId, servizio, consulenza, comune]);
+
+  return (
+    <div className="pf-altri" id="bw-altri">
+      <strong>{nome ? `${nome} non ha orari liberi` : "Nessun orario libero"} per questa prestazione nei prossimi 14 giorni.</strong>
+      {!consulenza && zone.length > 1 && (
+        <>
+          <label htmlFor="bw-altri-comune">In quale comune ti serve? Ti mostriamo chi altro ci viene.</label>
+          <select id="bw-altri-comune" value={comune} onChange={(e) => { setComune(e.target.value); if (e.target.value) salvaRicordo({ comune: e.target.value }); }}>
+            <option value="">Scegli il comune…</option>
+            {zone.map((z) => <option key={z} value={z}>{z}</option>)}
+          </select>
+        </>
+      )}
+      {stato.caricamento && <p className="pf-note">Cerco altri infermieri con posti liberi…</p>}
+      {stato.errore && <p className="pf-errore">{stato.errore}</p>}
+      {stato.lista && !stato.caricamento && (
+        stato.lista.length === 0 ? (
+          <p className="pf-note">
+            {consulenza
+              ? "Al momento nessun altro consulente ha orari liberi per questa consulenza."
+              : `Al momento nessun altro infermiere che viene a ${comune} ha orari liberi per questa prestazione.`}
+            {" "}Riprova fra qualche giorno: gli infermieri aprono spesso nuovi orari.
+          </p>
+        ) : (
+          <>
+            <p className="pf-note" style={{ margin: "6px 0 8px" }}>
+              {consulenza ? "Altri consulenti con orari liberi:" : `Altri infermieri che vengono a ${comune} e hanno orari liberi:`}
+            </p>
+            <ul className="pf-altri-lista">
+              {stato.lista.map((a) => (
+                <li key={a.slug}>
+                  <img src={a.photo_url || "/avatar-infermiere.svg"} alt="" width="44" height="44" loading="lazy" />
+                  <div>
+                    <a className="nome" href={`/p/${encodeURIComponent(a.slug)}?servizio=${a.service_id}#prenota`}>{a.name}</a>
+                    <div className="quando"><span className="pf-dot"></span> Prossima disponibilità: <strong>{a.prossima}</strong></div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
+        )
+      )}
+    </div>
+  );
+}
+
+export default function BookingWidget({ professionalId, services, servizioIniziale, zone = [], cambio = "", nomeProfessionista = "" }) {
+  // Comune e prestazione cercati prima in questa visita (lib/ricordo.js, solo nel browser).
+  // Il comune vale solo se è fra le zone di QUESTO infermiere; la prestazione solo se la fa.
+  // Si legge DOPO l'idratazione: la scheda arriva già disegnata dal server, che il
+  // ricordo non lo conosce (leggerlo prima lascerebbe la pagina disallineata).
+  const [ricordo, setRicordo] = useState({});
+  const comuneRicordato = ricordo.comune ? zone.find((z) => stessoComune(z, ricordo.comune)) || "" : "";
   // il prezzo dipende dallo slot: di notte (22-07) vale la maggiorazione del professionista
   const prezzoSlot = (sv, sl) => (sl?.notte && sl?.price_cents ? sl.price_cents : sv?.price_cents);
   // 🌙 e «tariffa notturna» solo se di notte il prezzo è davvero diverso (lib/prezzi.js)
@@ -32,6 +108,8 @@ export default function BookingWidget({ professionalId, services, servizioInizia
   const giorni = useMemo(() => prossimiGiorni(14), []);
   // Nessuna prestazione preselezionata: un utente frettoloso confermerebbe
   // l'esame sbagliato (es. ECG da 50€ invece della medicazione che gli serve)
+  // Eccezione: la prestazione che il paziente ha GIÀ scelto (dal link ?servizio= o
+  // cercandola in questa visita) si ritrova scelta.
   const [servizio, setServizio] = useState(
     () => (servizioIniziale && services.some((s) => s.id === servizioIniziale) ? servizioIniziale : 0)
   );
@@ -42,6 +120,16 @@ export default function BookingWidget({ professionalId, services, servizioInizia
   const [slot, setSlot] = useState(null);
   const [caricamento, setCaricamento] = useState(false);
   const [dati, setDati] = useState({ name: "", phone: "", email: "", address: "", city: "", privacy: false, salute: false });
+  useEffect(() => {
+    const r = leggiRicordo();
+    const comune = r.comune ? zone.find((z) => stessoComune(z, r.comune)) || "" : "";
+    const daRicordo = r.prestazione && services.find((s) => s.catalog_key === r.prestazione);
+    // dato esterno (sessionStorage), letto una volta dopo l'idratazione
+    setRicordo(r);
+    if (comune) setDati((d) => (d.city ? d : { ...d, city: comune }));
+    if (daRicordo) setServizio((attuale) => attuale || daRicordo.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [perAltri, setPerAltri] = useState(false);
   const [paziente, setPaziente] = useState("");
   const [invio, setInvio] = useState(false);
@@ -74,6 +162,8 @@ export default function BookingWidget({ professionalId, services, servizioInizia
     if (!servizio) return;
     let attivo = true;
     setCercoPrimoLibero(true);
+    // i giorni pieni valgono per UNA prestazione: cambiandola si ricontrollano da capo
+    setGiorniPieni({});
     (async () => {
       for (const g of giorni.slice(0, 14)) {
         if (!attivo) return;
@@ -97,6 +187,8 @@ export default function BookingWidget({ professionalId, services, servizioInizia
 
   const servizioSel = services.find((s) => s.id === Number(servizio));
   const consulenza = eConsulenza(servizioSel);
+  // nessun orario in tutti i 14 giorni del calendario per questa prestazione
+  const agendaPiena = servizio > 0 && !cercoPrimoLibero && giorni.every((g) => giorniPieni[g.iso] === true);
 
   // Testi delle spunte: vengono mandati al server e conservati con la prenotazione come
   // prova di COSA ha accettato il paziente (art. 7.1 GDPR). Le label qui sotto usano
@@ -224,7 +316,12 @@ export default function BookingWidget({ professionalId, services, servizioInizia
         </div>
       )}
       <label htmlFor="bw-servizio">Prestazione *</label>
-      <select id="bw-servizio" required value={servizio} onChange={(e) => setServizio(Number(e.target.value))}>
+      <select id="bw-servizio" required value={servizio} onChange={(e) => {
+        const id = Number(e.target.value);
+        setServizio(id);
+        const k = services.find((s) => s.id === id)?.catalog_key;
+        if (k) salvaRicordo({ prestazione: k });
+      }}>
         <option value={0} disabled>Scegli la prestazione…</option>
         {services.map((s) => (
           <option key={s.id} value={s.id}>
@@ -273,6 +370,16 @@ export default function BookingWidget({ professionalId, services, servizioInizia
             </button>
           ))}
         </div>
+      )}
+      {agendaPiena && !cambio && (
+        <AltriInfermieri
+          professionalId={professionalId}
+          servizio={servizio}
+          consulenza={consulenza}
+          zone={zone}
+          comuneIniziale={comuneRicordato || (zone.length === 1 ? zone[0] : "")}
+          nome={nomeProfessionista}
+        />
       )}
       {!caricamento && !cercoPrimoLibero && (giorno === giorni[0]?.iso || (giorno === giorni[1]?.iso && new Date().getHours() >= 20)) && (
         <p className="pf-note" style={{ marginTop: 8 }}>Gli orari prima delle 10 si prenotano entro le 20 del giorno prima.</p>

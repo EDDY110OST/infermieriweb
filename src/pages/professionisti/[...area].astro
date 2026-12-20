@@ -207,4 +207,16 @@ const stelleGoogle = (g) => {
       )}
     </div>
   </section>
+  {livello === "citta" && (
+    <script is:inline define:vars={{ comuneRicordo: citta }}>
+      // lib/ricordo.js (stessa chiave e stesso formato): chi guarda la pagina di un comune
+      // ritrova quel comune nella scheda dell'infermiere e su /cerca. Solo nel browser.
+      try {
+        var d = JSON.parse(sessionStorage.getItem("iw_ricerca") || "null") || {};
+        if (!(d.t > Date.now() - 7200000)) d = {};
+        d.comune = comuneRicordo; d.t = Date.now();
+        sessionStorage.setItem("iw_ricerca", JSON.stringify(d));
+      } catch (e) {}
+    </script>
+  )}
 </Platform>

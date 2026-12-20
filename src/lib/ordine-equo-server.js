@@ -23,9 +23,13 @@ async function calcola(now) {
   }
   // id → giorno (ora di Roma) del primo orario libero nei prossimi 30 giorni, o null
   const primo = new Map(Object.entries(prenotabilita).map(([id, r]) => [Number(id), r.prima ? giornoRoma(r.prima.start) : null]));
+  // id → { start, testo } del primo orario libero («oggi alle 18:00»): /cerca lo mostra
+  // sulle card come le pagine comune e le pagine prestazione (proposta di Eduard, 20/12/26)
+  const prossima = new Map(Object.entries(prenotabilita).map(([id, r]) => [Number(id), r.prima ? { start: r.prima.start, testo: r.prima.testo } : null]));
   return {
     oggi,
     primo,
+    prossima,
     riuscito,
     /** La lista nell'ordine equo di oggi (turno fra quelli della lista). */
     ordina: (lista, chiave = "") => ordinaEquo(lista, { oggi, primo: (p) => primo.get(Number(p.id)) ?? null, chiave }),
