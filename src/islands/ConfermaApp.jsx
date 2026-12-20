@@ -3,9 +3,10 @@ import React, { useEffect, useRef, useState } from "react";
 // Il tasto di convalida: il click umano è il punto — i filtri antispam delle
 // caselle email "visitano" i link, ma non premono bottoni.
 export default function ConfermaApp() {
-  const [token] = useState(() =>
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("token") || "" : ""
-  );
+  // Il token si legge dall'indirizzo DOPO l'idratazione (20/12/26): il server non lo conosce e
+  // disegna «Sto convalidando…»; leggerlo prima faceva disegnare al browser un'altra cosa
+  // (errore React #418). null = non ancora letto.
+  const [token, setToken] = useState(null);
   const [stato, setStato] = useState("invio"); // invio | fatto | errore
   const partito = useRef(false);
   const [errore, setErrore] = useState("");
@@ -13,34 +14,39 @@ export default function ConfermaApp() {
   // terapia lunga: quanti appuntamenti ha convalidato il tocco (0 = prenotazione singola)
   const [quanti, setQuanti] = useState(0);
 
-  const convalida = async () => {
+  // La richiesta e il suo esito sono separati: lo stato si aggiorna solo quando arriva la risposta.
+  const invia = (t) =>
+    fetch("/api/conferma", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: t }),
+    }).then((r) => r.json().then((d) => ({ ok: r.ok, d })));
+  const applica = ({ ok, d }) => {
+    if (!ok) { setErrore(d.error || "Errore imprevisto"); return setStato("errore"); }
+    setCancelToken(d.cancel_token || "");
+    setQuanti(Number(d.quanti) || 0);
+    setStato("fatto");
+  };
+  const sbagliato = () => {
+    setErrore("Problema di connessione: riprova tra un attimo");
+    setStato("errore");
+  };
+  const convalida = () => {
     setStato("invio");
     setErrore("");
-    try {
-      const r = await fetch("/api/conferma", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token }),
-      });
-      const d = await r.json();
-      if (!r.ok) { setErrore(d.error || "Errore imprevisto"); return setStato("errore"); }
-      setCancelToken(d.cancel_token || "");
-      setQuanti(Number(d.quanti) || 0);
-      setStato("fatto");
-    } catch {
-      setErrore("Problema di connessione: riprova tra un attimo");
-      setStato("errore");
-    }
+    invia(token).then(applica, sbagliato);
   };
 
   useEffect(() => {
-    if (token && !partito.current) {
-      partito.current = true;
-      convalida();
-    }
-  }, [token]);
+    if (partito.current) return;
+    partito.current = true;
+    const t = new URLSearchParams(window.location.search).get("token") || "";
+    // dato esterno (indirizzo della pagina), letto una volta dopo l'idratazione
+    setToken(t);
+    if (t) invia(t).then(applica, sbagliato);
+  }, []);
 
-  if (!token) {
+  if (token === "") {
     return <div className="pf-errore">Link non valido: apri il tasto "Convalida" che trovi nell'email di prenotazione.</div>;
   }
 
