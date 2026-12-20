@@ -10,6 +10,8 @@ export default function ConfermaApp() {
   const partito = useRef(false);
   const [errore, setErrore] = useState("");
   const [cancelToken, setCancelToken] = useState("");
+  // terapia lunga: quanti appuntamenti ha convalidato il tocco (0 = prenotazione singola)
+  const [quanti, setQuanti] = useState(0);
 
   const convalida = async () => {
     setStato("invio");
@@ -23,6 +25,7 @@ export default function ConfermaApp() {
       const d = await r.json();
       if (!r.ok) { setErrore(d.error || "Errore imprevisto"); return setStato("errore"); }
       setCancelToken(d.cancel_token || "");
+      setQuanti(Number(d.quanti) || 0);
       setStato("fatto");
     } catch {
       setErrore("Problema di connessione: riprova tra un attimo");
@@ -39,6 +42,19 @@ export default function ConfermaApp() {
 
   if (!token) {
     return <div className="pf-errore">Link non valido: apri il tasto "Convalida" che trovi nell'email di prenotazione.</div>;
+  }
+
+  if (stato === "fatto" && quanti > 1) {
+    return (
+      <div className="pf-successo">
+        <strong>{quanti} appuntamenti confermati ✅</strong>
+        <p style={{ margin: "10px 0 0" }}>
+          Il professionista è stato avvisato e confermerà le date una per una. Ti abbiamo
+          inviato l'email definitiva con l'elenco: accanto a ogni data c'è il link per
+          gestirla o disdirla (gratis), senza toccare le altre.
+        </p>
+      </div>
+    );
   }
 
   if (stato === "fatto") {

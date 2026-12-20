@@ -14,7 +14,8 @@ export async function GET({ request, url }) {
 // Funzione schedulata: gira ogni ora e avvisa i pazienti con appuntamento
 // tra 24 e 25 ore, una sola volta (guardia reminded_at).
 import { creaSql } from "../../../lib/pg-sql.js";
-import { inviaEmailCambio, DAL_GIORNO_ACCETTA, linkEsito } from "../../../lib/cambio.js";
+import { inviaEmailCambio, inviaEmailCambioSerie, DAL_GIORNO_ACCETTA, linkEsito } from "../../../lib/cambio.js";
+import { assicuraSerie } from "../../../lib/serie.js";
 import { sendEmail, emailCompletaProfilo, emailEsitoProfessionista, ASSISTENZA_EMAIL } from "../../../lib/mailer.js";
 import { prenotabilitaTutti } from "../../../lib/prenotabilita.js";
 
@@ -113,8 +114,9 @@ async function esegui() {
   // l'infermiere non ha premuto «Confermo che ci sarò» → al paziente la proposta di
   // scegliere un altro infermiere. Una volta sola; la prenotazione resta valida.
   try {
+    await assicuraSerie();
     const senzaRisposta = await sql`
-      SELECT b.id FROM bookings b
+      SELECT b.id, b.series_id FROM bookings b
       WHERE b.status = 'active' AND b.source = 'online'
         AND b.accepted_at IS NULL AND b.cambio_inviato_at IS NULL
         AND b.customer_email <> ''
@@ -124,7 +126,18 @@ async function esegui() {
              OR (b.start_dt < b.created_at + interval '24 hours' AND b.created_at < now() - interval '2 hours'))
       ORDER BY b.start_dt LIMIT 50`;
     let inviate = 0;
-    for (const b of senzaRisposta) { if (await inviaEmailCambio(b.id, "non-risposta")) inviate++; }
+    // Terapia lunga (scelta C2 a, 20/12/26): UNA email per terapia, con tutte le date non
+    // ancora confermate (lib/cambio.js → inviaEmailCambioSerie), non una per appuntamento.
+    const serieFatte = new Set();
+    for (const b of senzaRisposta) {
+      if (b.series_id) {
+        if (serieFatte.has(Number(b.series_id))) continue;
+        serieFatte.add(Number(b.series_id));
+        if (await inviaEmailCambioSerie(Number(b.series_id))) inviate++;
+        continue;
+      }
+      if (await inviaEmailCambio(b.id, "non-risposta")) inviate++;
+    }
     if (senzaRisposta.length) console.log(`[cambio-infermiere] ${inviate}/${senzaRisposta.length} proposte inviate.`);
   } catch (e) { console.log("[cambio-infermiere] errore:", e?.message || e); }
 

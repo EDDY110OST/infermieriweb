@@ -7,7 +7,7 @@
 import { sql } from "./db.js";
 import { createSession, readSession } from "./auth.js";
 import { nextAvailability } from "./slots.js";
-import { sendEmail, emailCambiaInfermiere } from "./mailer.js";
+import { sendEmail, emailCambiaInfermiere, emailCambiaSerie } from "./mailer.js";
 import { stessoComune } from "./ricerca.js";
 import { ordinaOggi } from "./ordine-equo-server.js";
 
@@ -91,5 +91,31 @@ export async function inviaEmailCambio(bid, motivo) {
   });
   const ok = await sendEmail({ to: b.customer_email, toName: b.customer_name, ...mail });
   if (ok) await sql`UPDATE bookings SET cambio_inviato_at = now() WHERE id = ${b.id}`;
+  return ok;
+}
+
+// Terapia lunga (scelta C2 a, 20/12/26): UNA email per terapia con tutte le date future
+// che l'infermiere non ha ancora confermato e per cui la proposta non è ancora partita,
+// ognuna col suo link. Le segna tutte come inviate solo se l'email è partita davvero.
+export async function inviaEmailCambioSerie(seriesId) {
+  const righe = await sql`
+    SELECT b.id, b.start_dt FROM bookings b
+    WHERE (b.id = ${seriesId} OR b.series_id = ${seriesId})
+      AND b.status = 'active' AND b.accepted_at IS NULL AND b.cambio_inviato_at IS NULL
+      AND b.replaced_by IS NULL AND b.start_dt > now() + interval '1 hour'
+    ORDER BY b.start_dt`;
+  if (!righe.length) return false;
+  const b = await prenotazionePerCambio(Number(righe[0].id));
+  if (!b || !b.customer_email) return false;
+  const alternative = await alternativePer(b);
+  const mail = emailCambiaSerie({
+    booking: { name: b.customer_name, city: b.city },
+    professional: { name: b.professional_name, slug: b.professional_slug },
+    service: { name: b.service_name },
+    appuntamenti: righe.map((r) => ({ start: r.start_dt, link: linkCambio(Number(r.id)) })),
+    quante: alternative.length,
+  });
+  const ok = await sendEmail({ to: b.customer_email, toName: b.customer_name, ...mail });
+  if (ok) await sql`UPDATE bookings SET cambio_inviato_at = now() WHERE id = ANY(${righe.map((r) => Number(r.id))}::int[])`;
   return ok;
 }

@@ -489,3 +489,121 @@ export function emailCambiaInfermiere({ booking, professional, service, link, mo
     `),
   };
 }
+
+// ── Terapia lunga (20/12/26, lib/serie.js) ───────────────────────────────────────────
+// Più appuntamenti con lo stesso infermiere, mandati insieme: UNA email per volta con
+// l'elenco, e per ogni appuntamento il suo link (disdetta per il paziente, «Confermo che
+// ci sarò» per l'infermiere: li conferma uno per uno).
+const righeDate = (voci, colonna = () => "") => `
+      <table style="width: 100%; font-size: 15px; margin: 10px 0 14px; border-collapse: collapse;">
+        ${voci.map((v, i) => `<tr style="border-top: 1px solid #e3ecec;">
+          <td style="padding: 8px 6px 8px 0; color: #7b909b; width: 28px;">${i + 1}.</td>
+          <td style="padding: 8px 0; font-weight: bold; text-transform: capitalize;">${dataEstesa(v.start)}</td>
+          ${colonna(v) ? `<td style="padding: 8px 0; text-align: right; white-space: nowrap;">${colonna(v)}</td>` : ""}
+        </tr>`).join("")}
+      </table>`;
+
+export function emailConvalidaSerie({ booking, professional, service, starts, confermaLink }) {
+  return {
+    subject: `Convalida i tuoi ${starts.length} appuntamenti entro 60 minuti — ${service.name}`,
+    html: layout(`
+      <h2 style="color: #0b3954; margin-top: 0;">Un ultimo passo: convalida gli appuntamenti ⏳</h2>
+      <p>Ciao ${booking.name},</p>
+      <p>abbiamo riservato per te <strong>${starts.length} appuntamenti</strong> per
+      <strong>${service.name}</strong> con <strong>${professional.name}</strong>:</p>
+      ${righeDate(starts.map((start) => ({ start })))}
+      <p><strong>Per renderli definitivi premi il tasto qui sotto entro 60 minuti</strong>:
+      un tocco solo li convalida tutti. Dopo i 60 minuti gli orari tornano disponibili per gli altri pazienti.</p>
+      <p style="text-align: center; margin: 26px 0;">
+        <a href="${confermaLink}" style="display: inline-block; background: #00897b; color: #fff; text-decoration: none; padding: 17px 38px; border-radius: 999px; font-weight: bold; font-size: 17px;">✓ Convalida gli appuntamenti</a>
+      </p>
+      <p style="color: #7b909b; font-size: 13px;">Questo passaggio ci serve per verificare che la tua email sia
+      corretta e proteggere l'agenda dei professionisti dalle prenotazioni false. Se non hai richiesto tu
+      questi appuntamenti, ignora questa email: si annulleranno da soli.</p>
+    `),
+  };
+}
+
+export function emailConfermaSerie({ booking, professional, service, appuntamenti, areaLink }) {
+  const bottone = (v) => `<a href="${SITE}/prenotazione?token=${v.cancelToken}" style="color: #00897b; font-weight: bold; font-size: 14px;">Gestisci o disdici</a>`;
+  return {
+    subject: `${appuntamenti.length} appuntamenti confermati: ${service.name} con ${professional.name}`,
+    html: layout(`
+      <h2 style="color: #0b3954; margin-top: 0;">Appuntamenti confermati ✅</h2>
+      <p>Ciao ${booking.name},</p>
+      <p>i tuoi <strong>${appuntamenti.length} appuntamenti</strong> sono registrati e il professionista è stato avvisato.</p>
+      <table style="width: 100%; font-size: 15px; margin: 14px 0;">
+        <tr><td style="padding: 5px 0; color: #7b909b;">Prestazione</td><td style="font-weight: bold;">${service.name}</td></tr>
+        <tr><td style="padding: 5px 0; color: #7b909b;">Professionista</td><td style="font-weight: bold;">${professional.name}</td></tr>
+        ${booking.address ? `<tr><td style="padding: 5px 0; color: #7b909b;">Dove</td><td style="font-weight: bold;">${booking.address}${booking.city ? ", " + booking.city : ""}</td></tr>` : ""}
+      </table>
+      <p style="margin-bottom: 0;"><strong>Le date:</strong></p>
+      ${righeDate(appuntamenti, bottone)}
+      <p>Ogni appuntamento si gestisce da solo: se uno non ti serve più, disdici solo quello (è gratuito)
+      e gli altri restano validi.</p>
+      <p style="color: #7b909b; font-size: 13px;">La disdetta online è possibile fino a ${professional.cancel_hours || 4} ore prima di ogni appuntamento. Per qualsiasi necessità puoi rispondere a questa email: arriverà direttamente al professionista.</p>
+      ${areaLink ? `
+      <div style="margin-top: 22px; padding: 16px 18px; background: #f0fdfa; border-radius: 12px;">
+        <p style="margin: 0 0 10px; font-weight: bold; color: #0b3954;">Vuoi ritrovare i tuoi appuntamenti quando vuoi?</p>
+        <p style="margin: 0 0 12px; font-size: 14px;">Con il tuo link personale li vedi tutti in un posto solo. Senza password: basta la tua email.</p>
+        <p style="margin: 0;"><a href="${areaLink}" style="color: #00897b; font-weight: bold;">Apri "Le mie prenotazioni" →</a></p>
+      </div>` : ""}
+    `),
+  };
+}
+
+export function emailNotificaSerie({ booking, service, appuntamenti }) {
+  const bottone = (v) => `<a href="${v.accettaLink}" style="display: inline-block; background: #00897b; color: #fff; text-decoration: none; padding: 8px 14px; border-radius: 999px; font-weight: bold; font-size: 13px;">✓ Ci sarò</a>`;
+  return {
+    subject: `Nuova terapia: ${appuntamenti.length} appuntamenti — ${service.name}`,
+    html: layout(`
+      <h2 style="color: #0b3954; margin-top: 0;">Hai ${appuntamenti.length} nuovi appuntamenti 📅</h2>
+      <p>Lo stesso paziente ha prenotato una terapia con più appuntamenti.</p>
+      <table style="width: 100%; font-size: 15px; margin: 14px 0;">
+        <tr><td style="padding: 5px 0; color: #7b909b;">Prestazione</td><td style="font-weight: bold;">${service.name}</td></tr>
+        <tr><td style="padding: 5px 0; color: #7b909b;">Paziente</td><td style="font-weight: bold;">${booking.name}</td></tr>
+        <tr><td style="padding: 5px 0; color: #7b909b;">Telefono</td><td style="font-weight: bold;">${booking.phone}</td></tr>
+        ${booking.email ? `<tr><td style="padding: 5px 0; color: #7b909b;">Email</td><td style="font-weight: bold;">${booking.email}</td></tr>` : ""}
+        ${booking.address ? `<tr><td style="padding: 5px 0; color: #7b909b;">Indirizzo</td><td style="font-weight: bold;">${booking.address}${booking.city ? ", " + booking.city : ""}</td></tr>` : ""}
+      </table>
+      <div style="background: #f0fdfa; border: 1px solid #ccebe6; border-radius: 12px; padding: 16px 18px; margin: 18px 0;">
+        <p style="margin: 0 0 6px; font-weight: bold; color: #0b3954; font-size: 16px;">Ci sarai? Conferma un appuntamento alla volta.</p>
+        <p style="margin: 0 0 4px; font-size: 14px; color: #46626e;">Premi «Ci sarò» accanto a ogni data in cui ci sei.
+        Per le date che non confermi entro 24 ore proponiamo al paziente di scegliere un altro infermiere.
+        Ogni appuntamento resta tuo finché il paziente non sceglie un altro infermiere.</p>
+        ${righeDate(appuntamenti, bottone)}
+      </div>
+      <p style="text-align: center; margin: 22px 0;">
+        <a href="${SITE}/area-professionisti" style="background: #0b3954; color: #fff; text-decoration: none; padding: 13px 26px; border-radius: 999px; font-weight: bold;">Apri la tua agenda</a>
+      </p>
+      <p style="color: #7b909b; font-size: 13px;">Rispondendo a questa email scrivi direttamente al paziente.</p>
+    `),
+  };
+}
+
+// Scelta C2 a: l'infermiere non ha confermato alcuni appuntamenti della terapia → UNA email
+// con l'elenco, e per ogni data il suo link per scegliere un altro infermiere.
+export function emailCambiaSerie({ booking, professional, service, appuntamenti, quante }) {
+  const dove = booking.city ? ` a ${booking.city}` : "";
+  const n = appuntamenti.length;
+  const bottone = (v) => `<a href="${v.link}" style="color: #00897b; font-weight: bold; font-size: 14px;">${quante > 0 ? "Scegli un altro infermiere" : "Vedi chi è disponibile"}</a>`;
+  return {
+    subject: `${professional.name} non ha ancora confermato ${n === 1 ? "un appuntamento" : `${n} appuntamenti`}: vuoi scegliere un altro infermiere?`,
+    html: layout(`
+      <h2 style="color: #0b3954; margin-top: 0;">${professional.name} non ha ancora confermato</h2>
+      <p>Ciao ${booking.name},</p>
+      <p><strong>${professional.name}</strong> non ha ancora confermato di venire da te per
+      <strong>${service.name}</strong> ${n === 1 ? "in questa data" : `in queste ${n} date`}:</p>
+      ${righeDate(appuntamenti, bottone)}
+      <p><strong>${n === 1 ? "L'appuntamento è ancora valido" : "Gli appuntamenti sono ancora validi"}.</strong>
+      ${quante > 0
+        ? `Se preferisci, per ogni data puoi scegliere un altro infermiere${dove} che fa la stessa prestazione
+           (${quante === 1 ? "ce n'è un altro" : `ce ne sono ${quante}`}): non costa nulla e ci vuole un minuto.`
+        : `In questo momento nessun altro infermiere della rete copre${dove || " la tua zona"} per questa prestazione:
+           dal link puoi controllare se qualcuno si aggiunge.`}</p>
+      <p style="color: #46626e;">Se invece vuoi aspettare ${professional.name}, non devi fare nulla.
+      Se per una data scegli un altro infermiere, quell'appuntamento vecchio si annulla da solo e avvisiamo noi ${professional.name}.
+      Gli altri appuntamenti restano come sono.</p>
+    `),
+  };
+}

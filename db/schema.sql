@@ -122,9 +122,13 @@ CREATE TABLE IF NOT EXISTS bookings (
   esito_chiesto_at timestamp with time zone,
   -- 14/10/26: il secondo e ultimo promemoria, 3 giorni dopo, se non ha ancora risposto
   esito_sollecito_at timestamp with time zone,
+  -- 20/12/26 terapia lunga: id del primo appuntamento della serie (NULL = prenotazione singola).
+  -- Si crea da sola al primo uso (lib/serie.js).
+  series_id integer,
   CONSTRAINT bookings_pkey PRIMARY KEY (id)
 );
 CREATE INDEX ix_bookings_prof_start ON bookings USING btree (professional_id, start_dt);
+CREATE INDEX IF NOT EXISTS ix_bookings_series ON bookings USING btree (series_id) WHERE series_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS coverage_areas (
   id SERIAL,

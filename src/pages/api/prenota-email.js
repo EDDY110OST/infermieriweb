@@ -2,7 +2,8 @@ export const prerender = false;
 
 import { sql } from "../../lib/db.js";
 import { createSession } from "../../lib/auth.js";
-import { sendEmail, emailConvalidaPrenotazione } from "../../lib/mailer.js";
+import { sendEmail, emailConvalidaPrenotazione, emailConvalidaSerie } from "../../lib/mailer.js";
+import { assicuraSerie } from "../../lib/serie.js";
 import { consenti, ipDa } from "../../lib/ratelimit.js";
 import { leggiToken } from "../../lib/cambio.js";
 import { avvisoEmail, emailValida, normalizzaEmail } from "../../lib/email.js";
@@ -27,10 +28,13 @@ export async function POST({ request }) {
     return json({ error: "Troppi tentativi ravvicinati: riprova tra poco" }, 429);
   }
 
-  const [b] = await sql`
+  // Terapia lunga (lib/serie.js): l'email si corregge su tutti gli appuntamenti insieme
+  await assicuraSerie();
+  const righe = await sql`
     UPDATE bookings SET customer_email = ${email}
-    WHERE id = ${sessione.bid} AND status = 'pending' AND created_at > now() - interval '60 minutes'
-    RETURNING id, customer_name, customer_phone, address, city, start_dt, service_id, professional_id`;
+    WHERE (id = ${sessione.bid} OR series_id = ${sessione.bid}) AND status = 'pending' AND created_at > now() - interval '60 minutes'
+    RETURNING id, customer_name, customer_phone, address, city, start_dt, service_id, professional_id, series_id`;
+  const b = righe.find((r) => Number(r.id) === Number(sessione.bid));
   if (!b) return json({ error: "Questa prenotazione non è più in attesa (già convalidata o scaduta): se serve, rifalla con l'email giusta" }, 409);
   const [s] = await sql`
     SELECT s.name AS service_name, p.name AS professional_name, p.email AS professional_email,
@@ -39,12 +43,16 @@ export async function POST({ request }) {
 
   const confermaToken = createSession({ scope: "conferma", bid: b.id }, 60 * 60);
   const confermaLink = `https://infermieriweb.it/conferma?token=${encodeURIComponent(confermaToken)}`;
-  const convalida = emailConvalidaPrenotazione({
+  const serie = righe.length > 1;
+  const datiMail = {
     booking: { name: b.customer_name, phone: b.customer_phone, email, address: b.address, city: b.city, start: new Date(b.start_dt).toISOString() },
     professional: { name: s.professional_name, email: s.professional_email, slug: s.professional_slug, cancel_hours: s.cancel_hours },
     service: { name: s.service_name },
     confermaLink,
-  });
+  };
+  const convalida = serie
+    ? emailConvalidaSerie({ ...datiMail, starts: righe.map((r) => new Date(r.start_dt).toISOString()).sort() })
+    : emailConvalidaPrenotazione(datiMail);
   const inviata = await sendEmail({ to: email, toName: b.customer_name, ...convalida });
   if (!inviata) return json({ error: "Non siamo riusciti a inviare la mail: riprova tra un momento" }, 502);
   return json({ ok: true, email, avviso_email: avvisoEmail(email) });

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { stessoComune } from "../lib/ricerca.js";
 import { euro, notteDaMostrare } from "../lib/prezzi.js";
 import { leggiRicordo, salvaRicordo } from "../lib/ricordo.js";
+import { MAX_SERIE, GIORNI_SERIE, siAccavalla } from "../lib/serie-regole.js";
 
 const GIORNI = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
 const MESI = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
@@ -105,7 +106,13 @@ export default function BookingWidget({ professionalId, services, servizioInizia
   const prezzoSlot = (sv, sl) => (sl?.notte && sl?.price_cents ? sl.price_cents : sv?.price_cents);
   // 🌙 e «tariffa notturna» solo se di notte il prezzo è davvero diverso (lib/prezzi.js)
   const tariffaNotturna = (sv, sl) => Boolean(sl?.notte && notteDaMostrare(sv?.price_cents, sl?.price_cents));
-  const giorni = useMemo(() => prossimiGiorni(14), []);
+  // Terapia lunga (20/12/26, lib/serie-regole.js): con «Più appuntamenti» il paziente tocca
+  // gli orari uno per uno (fino a 20) nelle prossime 4 settimane e li manda tutti insieme.
+  const [terapia, setTerapia] = useState(false);
+  const [scelti, setScelti] = useState([]); // slot scelti, in ordine di data
+  const [avvisoScelta, setAvvisoScelta] = useState("");
+  const tuttiGiorni = useMemo(() => prossimiGiorni(GIORNI_SERIE), []);
+  const giorni = useMemo(() => (terapia ? tuttiGiorni : tuttiGiorni.slice(0, 14)), [terapia, tuttiGiorni]);
   // Nessuna prestazione preselezionata: un utente frettoloso confermerebbe
   // l'esame sbagliato (es. ECG da 50€ invece della medicazione che gli serve)
   // Eccezione: la prestazione che il paziente ha GIÀ scelto (dal link ?servizio= o
@@ -165,7 +172,7 @@ export default function BookingWidget({ professionalId, services, servizioInizia
     // i giorni pieni valgono per UNA prestazione: cambiandola si ricontrollano da capo
     setGiorniPieni({});
     (async () => {
-      for (const g of giorni.slice(0, 14)) {
+      for (const g of tuttiGiorni.slice(0, 14)) {
         if (!attivo) return;
         try {
           const r = await fetch(`/api/slots?professional_id=${professionalId}&service_id=${servizio}&date=${g.iso}`);
@@ -188,7 +195,32 @@ export default function BookingWidget({ professionalId, services, servizioInizia
   const servizioSel = services.find((s) => s.id === Number(servizio));
   const consulenza = eConsulenza(servizioSel);
   // nessun orario in tutti i 14 giorni del calendario per questa prestazione
-  const agendaPiena = servizio > 0 && !cercoPrimoLibero && giorni.every((g) => giorniPieni[g.iso] === true);
+  const agendaPiena = servizio > 0 && !cercoPrimoLibero && tuttiGiorni.slice(0, 14).every((g) => giorniPieni[g.iso] === true);
+  const terapiaPossibile = servizio > 0 && !consulenza && !cambio;
+  const inTerapia = terapia && terapiaPossibile;
+  // il modulo coi dati si apre con un orario scelto, o con almeno 2 appuntamenti della terapia
+  const pronto = inTerapia ? scelti.length >= 2 : Boolean(slot);
+  const giorniScelti = useMemo(() => new Set(scelti.map((s) => s.giorno)), [scelti]);
+  const quandoBreve = (iso) => {
+    const t = new Date(iso).toLocaleString("it-IT", { timeZone: "Europe/Rome", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  };
+
+  const cambiaModo = (si) => {
+    setTerapia(si);
+    setScelti([]);
+    setSlot(null);
+    setAvvisoScelta("");
+    setErrore("");
+  };
+  const tocca = (s) => {
+    setAvvisoScelta("");
+    if (!inTerapia) return setSlot(s);
+    if (scelti.some((x) => x.start === s.start)) return setScelti(scelti.filter((x) => x.start !== s.start));
+    if (scelti.length >= MAX_SERIE) return setAvvisoScelta(`Hai già scelto ${MAX_SERIE} appuntamenti: è il massimo per una volta.`);
+    if (siAccavalla(scelti, s.start, servizioSel?.duration_min || 30)) return setAvvisoScelta("Questo orario si accavalla con un appuntamento già scelto: scegline un altro.");
+    setScelti([...scelti, { ...s, giorno }].sort((a, b) => a.start.localeCompare(b.start)));
+  };
 
   // Testi delle spunte: vengono mandati al server e conservati con la prenotazione come
   // prova di COSA ha accettato il paziente (art. 7.1 GDPR). Le label qui sotto usano
@@ -208,7 +240,7 @@ export default function BookingWidget({ professionalId, services, servizioInizia
   const prenota = async (e) => {
     e.preventDefault();
     setErrore("");
-    if (!slot) return setErrore("Scegli un orario");
+    if (inTerapia ? scelti.length < 2 : !slot) return setErrore(inTerapia ? "Scegli almeno 2 appuntamenti" : "Scegli un orario");
     if (!dati.privacy) return setErrore("Conferma di aver letto l'informativa privacy: spunta la casella.");
     if (!consulenza && !dati.salute) return setErrore("Serve il tuo consenso esplicito sul dato di salute: spunta la seconda casella.");
     setInvio(true);
@@ -217,7 +249,8 @@ export default function BookingWidget({ professionalId, services, servizioInizia
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          professional_id: professionalId, service_id: servizio, start: slot.start, ...dati,
+          professional_id: professionalId, service_id: servizio, ...dati,
+          ...(inTerapia ? { starts: scelti.map((s) => s.start) } : { start: slot.start }),
           consent_text: testoConsenso,
           cambio: cambio || undefined,
           name: !consulenza && perAltri && paziente.trim() ? `${paziente.trim()} (prenotato da ${dati.name})` : dati.name,
@@ -226,6 +259,8 @@ export default function BookingWidget({ professionalId, services, servizioInizia
         }),
       });
       const d = await r.json();
+      // terapia: l'orario preso nel frattempo da un altro esce dall'elenco, gli altri restano
+      if (!r.ok && d.occupato) setScelti((lista) => lista.filter((x) => new Date(x.start).getTime() !== new Date(d.occupato).getTime()));
       if (!r.ok) throw new Error(d.error || "Errore imprevisto");
       // Conversione: la misura che conta (GA4)
       if (typeof window !== "undefined" && typeof window.gtag === "function") {
@@ -251,11 +286,16 @@ export default function BookingWidget({ professionalId, services, servizioInizia
     });
     return (
       <div className="pf-successo" ref={fattoRef} style={{ scrollMarginTop: 96 }}>
-        <strong>Quasi fatto! Ti abbiamo riservato l'orario ⏳</strong>
+        <strong>{fatto.starts ? `Quasi fatto! Ti abbiamo riservato ${fatto.starts.length} appuntamenti ⏳` : "Quasi fatto! Ti abbiamo riservato l'orario ⏳"}</strong>
         <p style={{ margin: "8px 0" }}>
           {fatto.service} con {fatto.professional}<br />
-          <strong>{quando}</strong>
+          {!fatto.starts && <strong>{quando}</strong>}
         </p>
+        {fatto.starts && (
+          <ol className="pf-serie-fatta" id="bw-serie-fatta">
+            {fatto.starts.map((st) => <li key={st}>{quandoBreve(st)}</li>)}
+          </ol>
+        )}
         <div style={{ background: "#fff", border: "2px solid #0e7c6b", borderRadius: 12, padding: "12px 14px", margin: "12px 0", color: "#10222e" }}>
           <div style={{ fontSize: 15 }}>{correggo?.rimandata ? "Ti abbiamo riscritto a:" : "Ti abbiamo scritto a:"}</div>
           <div style={{ fontSize: 20, fontWeight: 800, overflowWrap: "anywhere", margin: "2px 0 6px" }} id="bw-email-scritta">{fatto.email}</div>
@@ -293,9 +333,10 @@ export default function BookingWidget({ professionalId, services, servizioInizia
         </div>
         <p style={{ margin: "8px 0", fontSize: 17 }}>
           Ora apri l'email che ti abbiamo appena inviato e premi
-          {" "}<strong>"Convalida la prenotazione" entro 60 minuti</strong> (controlla anche lo spam):
-          è quel click che la rende definitiva e avvisa il professionista. Senza convalida,
-          l'orario torna disponibile da solo.
+          {" "}<strong>{fatto.starts ? '"Convalida gli appuntamenti"' : '"Convalida la prenotazione"'} entro 60 minuti</strong> (controlla anche lo spam):
+          {fatto.starts
+            ? " un tocco solo li rende tutti definitivi e avvisa il professionista. Senza convalida, gli orari tornano disponibili da soli."
+            : " è quel click che la rende definitiva e avvisa il professionista. Senza convalida, l'orario torna disponibile da solo."}
         </p>
         
         <p style={{ margin: "8px 0", fontSize: 16 }}>
@@ -319,6 +360,8 @@ export default function BookingWidget({ professionalId, services, servizioInizia
       <select id="bw-servizio" required value={servizio} onChange={(e) => {
         const id = Number(e.target.value);
         setServizio(id);
+        setScelti([]);
+        setAvvisoScelta("");
         const k = services.find((s) => s.id === id)?.catalog_key;
         if (k) salvaRicordo({ prestazione: k });
       }}>
@@ -332,13 +375,28 @@ export default function BookingWidget({ professionalId, services, servizioInizia
       {!servizio && <p className="pf-note">Scegli la prestazione che ti serve: vedrai giorni e orari disponibili.</p>}
 
       {servizio > 0 && <>
+      {terapiaPossibile && (
+        <>
+          <label>Quante volte ti serve?</label>
+          <div className="pf-scelta">
+            <button type="button" id="bw-una-volta" className={`pf-scelta-btn${!terapia ? " sel" : ""}`} onClick={() => cambiaModo(false)}>Una volta sola</button>
+            <button type="button" id="bw-terapia" className={`pf-scelta-btn${terapia ? " sel" : ""}`} onClick={() => cambiaModo(true)}>Più appuntamenti</button>
+          </div>
+          {terapia && (
+            <p className="pf-note">
+              Per una terapia che dura più giorni: tocca gli orari che ti servono, anche in giorni
+              diversi (fino a {MAX_SERIE}, nelle prossime 4 settimane). Tocca di nuovo un orario per toglierlo.
+            </p>
+          )}
+        </>
+      )}
       <label>Giorno</label>
       <div className="pf-days" role="listbox" aria-label="Scegli il giorno">
         {giorni.map((g) => (
           <button
             type="button"
             key={g.iso}
-            className={`pf-day${giorno === g.iso ? " sel" : ""}${giorniPieni[g.iso] ? " pieno" : ""}`}
+            className={`pf-day${giorno === g.iso ? " sel" : ""}${giorniPieni[g.iso] ? " pieno" : ""}${inTerapia && giorniScelti.has(g.iso) ? " scelto" : ""}`}
             onClick={() => setGiorno(g.iso)}
             aria-selected={giorno === g.iso}
           >
@@ -362,13 +420,28 @@ export default function BookingWidget({ professionalId, services, servizioInizia
             <button
               type="button"
               key={s.start}
-              className={`pf-slot${slot?.start === s.start ? " sel" : ""}`}
-              onClick={() => setSlot(s)}
-              aria-selected={slot?.start === s.start}
+              className={`pf-slot${(inTerapia ? scelti.some((x) => x.start === s.start) : slot?.start === s.start) ? " sel" : ""}`}
+              onClick={() => tocca(s)}
+              aria-selected={inTerapia ? scelti.some((x) => x.start === s.start) : slot?.start === s.start}
             >
               {s.label}{tariffaNotturna(servizioSel, s) && " 🌙"}
             </button>
           ))}
+        </div>
+      )}
+      {avvisoScelta && <p className="pf-errore" id="bw-avviso-scelta" style={{ marginTop: 8 }}>{avvisoScelta}</p>}
+      {inTerapia && scelti.length > 0 && (
+        <div className="pf-serie" id="bw-serie">
+          <strong>I tuoi appuntamenti ({scelti.length}/{MAX_SERIE})</strong>
+          <ul>
+            {scelti.map((s) => (
+              <li key={s.start}>
+                <span>{quandoBreve(s.start)}{tariffaNotturna(servizioSel, s) && " 🌙"}</span>
+                <button type="button" aria-label={`Togli ${quandoBreve(s.start)}`} onClick={() => setScelti(scelti.filter((x) => x.start !== s.start))}>✕</button>
+              </li>
+            ))}
+          </ul>
+          {scelti.length < 2 && <p className="pf-note" style={{ margin: "6px 0 0" }}>Scegline almeno un altro. Se ti serve un appuntamento solo, tocca «Una volta sola».</p>}
         </div>
       )}
       {agendaPiena && !cambio && (
@@ -386,7 +459,7 @@ export default function BookingWidget({ professionalId, services, servizioInizia
       )}
       </>}
 
-      {slot && (
+      {pronto && (
         <>
           {!consulenza && (
             <>
@@ -461,7 +534,13 @@ export default function BookingWidget({ professionalId, services, servizioInizia
 
           {errore && <div className="pf-errore">{errore}</div>}
 
-          {servizioSel && slot && (
+          {servizioSel && inTerapia && (
+            <div style={{ background: "var(--iw-primary-soft)", borderRadius: 12, padding: "10px 14px", marginBottom: 12, fontSize: 16 }}>
+              <strong>{servizioSel.name}</strong> · <strong>{scelti.length} appuntamenti</strong>, dal {new Date(scelti[0].start).toLocaleDateString("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "long" })} al {new Date(scelti[scelti.length - 1].start).toLocaleDateString("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "long" })} · prezzo indicativo {euro(servizioSel.price_cents)} ad appuntamento
+              {scelti.some((s) => tariffaNotturna(servizioSel, s)) && ` (🌙 ${euro(prezzoSlot(servizioSel, scelti.find((s) => tariffaNotturna(servizioSel, s))))} quelli di notte)`}
+            </div>
+          )}
+          {servizioSel && slot && !inTerapia && (
             <div style={{ background: "var(--iw-primary-soft)", borderRadius: 12, padding: "10px 14px", marginBottom: 12, fontSize: 16 }}>
               <strong>{servizioSel.name}</strong> · {new Date(slot.start).toLocaleDateString("it-IT", { timeZone: "Europe/Rome", weekday: "long", day: "numeric", month: "long" })} alle <strong>{slot.label}</strong> · prezzo indicativo {consulenza ? `${euro(servizioSel.price_cents)}/ora` : euro(prezzoSlot(servizioSel, slot))}{!consulenza && tariffaNotturna(servizioSel, slot) && " 🌙 (tariffa notturna)"}
             </div>
@@ -470,7 +549,7 @@ export default function BookingWidget({ professionalId, services, servizioInizia
           {/* 17/10/26 (DAC7): niente importo sul tasto, così la conferma non diventa un
               accordo sul prezzo; il prezzo resta solo come indicativo nel riquadro sopra */}
           <button className="pf-btn" style={{ width: "100%" }} disabled={invio}>
-            {invio ? "Invio…" : "Conferma prenotazione"}
+            {invio ? "Invio…" : inTerapia ? `Conferma i ${scelti.length} appuntamenti` : "Conferma prenotazione"}
           </button>
           <p className="pf-note" style={{ marginTop: 10, textAlign: "center" }}>
             Se cambi idea, la disdetta online è <strong>gratuita e senza penali</strong>.
@@ -482,7 +561,7 @@ export default function BookingWidget({ professionalId, services, servizioInizia
           </p>
         </>
       )}
-      {!slot && errore && <div className="pf-errore">{errore}</div>}
+      {!pronto && errore && <div className="pf-errore">{errore}</div>}
     </form>
   );
 }
